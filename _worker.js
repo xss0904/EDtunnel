@@ -39,65 +39,7 @@ export default {
 			}
 			const upgradeHeader = request.headers.get('Upgrade');
 			if (!upgradeHeader || upgradeHeader !== 'websocket') {
-				const url = new URL(request.url);
-				switch (url.pathname) {
-					case `/cf`: {
-						return new Response(JSON.stringify(request.cf, null, 4), {
-							status: 200,
-							headers: {
-								"Content-Type": "application/json;charset=utf-8",
-							},
-						});
-					}
-					case `/${userID_Path}`: {
-						const vlessConfig = getVLESSConfig(userID, request.headers.get('Host'));
-						return new Response(`${vlessConfig}`, {
-							status: 200,
-							headers: {
-								"Content-Type": "text/html; charset=utf-8",
-							}
-						});
-					};
-					case `/sub/${userID_Path}`: {
-						const url = new URL(request.url);
-						const searchParams = url.searchParams;
-						const vlessSubConfig = createVLESSSub(userID, request.headers.get('Host'));
-						// Construct and return response object
-						return new Response(btoa(vlessSubConfig), {
-							status: 200,
-							headers: {
-								"Content-Type": "text/plain;charset=utf-8",
-							}
-						});
-					};
-					default:
-						// return new Response('Not found', { status: 404 });
-						// For any other path, reverse proxy to 'ramdom website' and return the original response, caching it in the process
-						const randomHostname = cn_hostnames[Math.floor(Math.random() * cn_hostnames.length)];
-						const newHeaders = new Headers(request.headers);
-						newHeaders.set('cf-connecting-ip', '1.2.3.4');
-						newHeaders.set('x-forwarded-for', '1.2.3.4');
-						newHeaders.set('x-real-ip', '1.2.3.4');
-						newHeaders.set('referer', 'https://www.google.com/search?q=edtunnel');
-						// Use fetch to proxy the request to 15 different domains
-						const proxyUrl = 'https://' + randomHostname + url.pathname + url.search;
-						let modifiedRequest = new Request(proxyUrl, {
-							method: request.method,
-							headers: newHeaders,
-							body: request.body,
-							redirect: 'manual',
-						});
-						const proxyResponse = await fetch(modifiedRequest, { redirect: 'manual' });
-						// Check for 302 or 301 redirect status and return an error response
-						if ([301, 302].includes(proxyResponse.status)) {
-							return new Response(`Redirects to ${randomHostname} are not allowed.`, {
-								status: 403,
-								statusText: 'Forbidden',
-							});
-						}
-						// Return the response from the proxy server
-						return proxyResponse;
-				}
+				return await handleHTTPRequest(request, userID_Path, userID);
 			} else {
 				return await vlessOverWSHandler(request);
 			}
@@ -107,6 +49,68 @@ export default {
 		}
 	},
 };
+
+/**
+ * Handles non-WebSocket (HTTP) requests by routing based on URL pathname.
+ * @param {import("@cloudflare/workers-types").Request} request The incoming request object.
+ * @param {string} userID_Path The primary user ID used for path matching.
+ * @param {string} userID The full user ID string (may contain multiple comma-separated IDs).
+ * @returns {Promise<Response>} A Promise that resolves to a Response object.
+ */
+async function handleHTTPRequest(request, userID_Path, userID) {
+	const url = new URL(request.url);
+	switch (url.pathname) {
+		case `/cf`: {
+			return new Response(JSON.stringify(request.cf, null, 4), {
+				status: 200,
+				headers: {
+					"Content-Type": "application/json;charset=utf-8",
+				},
+			});
+		}
+		case `/${userID_Path}`: {
+			const vlessConfig = getVLESSConfig(userID, request.headers.get('Host'));
+			return new Response(`${vlessConfig}`, {
+				status: 200,
+				headers: {
+					"Content-Type": "text/html; charset=utf-8",
+				}
+			});
+		}
+		case `/sub/${userID_Path}`: {
+			const vlessSubConfig = createVLESSSub(userID, request.headers.get('Host'));
+			return new Response(btoa(vlessSubConfig), {
+				status: 200,
+				headers: {
+					"Content-Type": "text/plain;charset=utf-8",
+				}
+			});
+		}
+		default: {
+			const randomHostname = cn_hostnames[Math.floor(Math.random() * cn_hostnames.length)];
+			const newHeaders = new Headers(request.headers);
+			newHeaders.set('cf-connecting-ip', '1.2.3.4');
+			newHeaders.set('x-forwarded-for', '1.2.3.4');
+			newHeaders.set('x-real-ip', '1.2.3.4');
+			newHeaders.set('referer', 'https://www.google.com/search?q=edtunnel');
+			const proxyUrl = 'https://' + randomHostname + url.pathname + url.search;
+			let modifiedRequest = new Request(proxyUrl, {
+				method: request.method,
+				headers: newHeaders,
+				body: request.body,
+				redirect: 'manual',
+			});
+			const proxyResponse = await fetch(modifiedRequest, { redirect: 'manual' });
+			if ([301, 302].includes(proxyResponse.status)) {
+				return new Response(`Redirects to ${randomHostname} are not allowed.`, {
+					status: 403,
+					statusText: 'Forbidden',
+				});
+			}
+			return proxyResponse;
+		}
+	}
+}
 
 export async function uuid_validator(request) {
 	const hostname = request.headers.get('Host');
